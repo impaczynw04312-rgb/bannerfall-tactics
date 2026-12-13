@@ -62,4 +62,12 @@ export const sfx = {
   victory() { [523, 659, 784, 1047, 784, 1047, 1319].forEach((f, i) => tone(f, 0.34, 'triangle', 0.12, 0, i * 0.14)); },
   defeat() { [392, 370, 349, 311].forEach((f, i) => tone(f, 0.42, 'triangle', 0.11, 0, i * 0.22)); },
   art() { tone(784, 0.2, 'sawtooth', 0.06, 784); noise(0.22, 0.1, 0, 2600); },
+  poison() { tone(520, 0.3, 'sine', 0.09, -320); noise(0.24, 0.06, 0, 1500); },
+  burn() { noise(0.34, 0.13, 0, 900); tone(196, 0.3, 'sawtooth', 0.06, 140); },
+  enrage() { tone(147, 0.5, 'sawtooth', 0.13, 220); tone(220, 0.5, 'sawtooth', 0.1, 330, 0.08); noise(0.45, 0.12, 0, 700); },
+  novaWarn() { [880, 880, 1175].forEach((f, i) => tone(f, 0.14, 'square', 0.07, 0, i * 0.16)); },
+  novaBoom() { noise(0.65, 0.24, 0, 380); tone(73, 0.65, 'sine', 0.2, -30); tone(146, 0.5, 'sawtooth', 0.08, -80, 0.03); },
+  forge() { tone(1568, 0.16, 'square', 0.07); tone(2093, 0.22, 'square', 0.06, 0, 0.09); noise(0.1, 0.08, 0, 4200); },
+  chest() { [784, 988, 1175, 1568].forEach((f, i) => tone(f, 0.18, 'triangle', 0.1, 0, i * 0.08)); },
+  deploy() { tone(392, 0.14, 'triangle', 0.1); tone(523, 0.14, 'triangle', 0.1, 0, 0.1); tone(659, 0.24, 'triangle', 0.11, 0, 0.2); },
 };
