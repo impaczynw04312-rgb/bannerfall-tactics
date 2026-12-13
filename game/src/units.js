@@ -1,6 +1,7 @@
-// units.js — the Bannerfall roster: six named heroes with classes, portraits,
-// weapons (weapon triangle), combat arts, personal skills and growth rates;
-// enemy archetypes and bosses; shop stock and consumable items.
+// units.js — the Bannerfall roster: seven named heroes with classes, portraits,
+// weapons (weapon triangle, durability, status-inflicting tomes), combat arts,
+// personal skills, support bonds and growth rates; enemy archetypes and
+// bosses; shop stock, consumables and achievements.
 export const WEAPONS = {
   ironSword:  { name: 'Iron Sword',   type: 'sword', mt: 5, hit: 90, crit: 0,  rng: [1, 1], uses: 46, price: 460 },
   steelSword: { name: 'Steel Sword',  type: 'sword', mt: 8, hit: 75, crit: 0,  rng: [1, 1], uses: 30, price: 600 },
@@ -11,7 +12,9 @@ export const WEAPONS = {
   handAxe:    { name: 'Hand Axe',     type: 'axe',   mt: 7, hit: 60, crit: 0,  rng: [1, 2], uses: 20, price: 300 },
   ironBow:    { name: 'Iron Bow',     type: 'bow',   mt: 6, hit: 85, crit: 0,  rng: [2, 2], uses: 45, price: 540 },
   longbow:    { name: 'Longbow',      type: 'bow',   mt: 5, hit: 70, crit: 5,  rng: [2, 3], uses: 25, price: 800 },
-  fire:       { name: 'Fire Tome',    type: 'tome',  mt: 5, hit: 90, crit: 0,  rng: [1, 2], uses: 40, price: 560 },
+  fire:       { name: 'Fire Tome',    type: 'tome',  mt: 5, hit: 90, crit: 0,  rng: [1, 2], uses: 40, price: 560, status: 'burn', statusChance: 40 },
+  venomTome:  { name: 'Venom Tome',   type: 'tome',  mt: 4, hit: 85, crit: 0,  rng: [1, 2], uses: 30, price: 640, status: 'poison', statusChance: 60 },
+  emberTome:  { name: 'Ember Tome',   type: 'tome',  mt: 7, hit: 75, crit: 5,  rng: [1, 2], uses: 25, price: 900, status: 'burn', statusChance: 50 },
   thunder:    { name: 'Thunder Tome', type: 'tome',  mt: 6, hit: 80, crit: 5,  rng: [1, 2], uses: 35, price: 700 },
   healStaff:  { name: 'Heal Staff',   type: 'staff', mt: 0, hit: 100, crit: 0, rng: [1, 1], uses: 30, price: 600 },
   mendStaff:  { name: 'Mend Staff',   type: 'staff', mt: 0, hit: 100, crit: 0, rng: [1, 1], uses: 20, price: 1000 },
@@ -28,6 +31,8 @@ export const ITEMS = {
   elixir:    { name: 'Elixir',    heal: 99, uses: 3, price: 900, desc: 'Restore all HP' },
   tonic:     { name: 'War Tonic', heal: 0,  uses: 2, price: 350, desc: '+4 Str/Mag this chapter' },
   seal:      { name: 'Master Seal', heal: 0, uses: 1, price: 2500, desc: 'Promote a Lv 3+ hero' },
+  antidote:  { name: 'Antidote', heal: 5, uses: 3, price: 200, desc: 'Cure poison/burn, +5 HP', cure: true },
+  pureWater: { name: 'Pure Water', heal: 0, uses: 2, price: 400, desc: '+6 Res this chapter', res: 6 },
 };
 export const CLASSES = {
   lord:     { label: 'Banner Lord', icon: '⚑', mov: 5, promo: 'Banner Sovereign' },
@@ -100,19 +105,34 @@ export const ENEMY_TYPES = {
   soldier:  { cls: 'soldier',  weapon: 'ironLance', stats: { hp: 24, str: 7, mag: 0, skl: 7, spd: 7, def: 7, res: 2 }, exp: 26 },
   myrmidon: { cls: 'myrmidon', weapon: 'ironSword', stats: { hp: 21, str: 7, mag: 0, skl: 10, spd: 11, def: 5, res: 3 }, exp: 30 },
   archer:   { cls: 'archer',   weapon: 'ironBow',   stats: { hp: 20, str: 7, mag: 0, skl: 9, spd: 8, def: 5, res: 2 }, exp: 28 },
-  darkmage: { cls: 'darkmage', weapon: 'fire',      stats: { hp: 20, str: 0, mag: 9, skl: 7, spd: 7, def: 4, res: 7 }, exp: 32 },
+  darkmage: { cls: 'darkmage', weapon: 'venomTome',      stats: { hp: 20, str: 0, mag: 9, skl: 7, spd: 7, def: 4, res: 7 }, exp: 32 },
   knight:   { cls: 'knight',   weapon: 'ironLance', stats: { hp: 28, str: 9, mag: 0, skl: 6, spd: 4, def: 12, res: 2 }, exp: 36 },
   cavalier: { cls: 'cavalier', weapon: 'ironLance', stats: { hp: 25, str: 8, mag: 0, skl: 7, spd: 9, def: 8, res: 3 }, exp: 34 },
 };
 export const ENEMY_COLORS = { main: '#b91c1c', trim: '#450a0a', hair: '#1f2937', skin: '#e8b98a', cape: '#7f1d1d' };
 export const BOSS_COLORS = { main: '#581c87', trim: '#fbbf24', hair: '#111827', skin: '#d6a679', cape: '#312e81' };
 export const SHOP = [
-  { kind: 'item', id: 'vulnerary' }, { kind: 'item', id: 'elixir' },
-  { kind: 'item', id: 'tonic' }, { kind: 'item', id: 'seal' },
+  { kind: 'item', id: 'vulnerary' }, { kind: 'item', id: 'antidote' },
+  { kind: 'item', id: 'elixir' }, { kind: 'item', id: 'tonic' },
+  { kind: 'item', id: 'pureWater' }, { kind: 'item', id: 'seal' },
   { kind: 'weapon', id: 'steelSword' }, { kind: 'weapon', id: 'javelin' },
   { kind: 'weapon', id: 'longbow' }, { kind: 'weapon', id: 'thunder' },
-  { kind: 'weapon', id: 'mendStaff' }, { kind: 'weapon', id: 'handAxe' },
+  { kind: 'weapon', id: 'emberTome' }, { kind: 'weapon', id: 'mendStaff' },
 ];
+// Support bonds: named pairs who fight better side by side. When bonded
+// partners stand adjacent, both gain +10 Hit, +10 Crit and +10 Avoid on top
+// of the generic adjacent-ally bonus (+5 Hit/Avoid per neighbouring ally).
+export const BONDS = [
+  { a: 'seren', b: 'bram', name: 'Oathbound' },
+  { a: 'wren', b: 'nyx', name: 'Pine & Shadow' },
+  { a: 'isolde', b: 'mira', name: 'Storm & Dawn' },
+  { a: 'cassian', b: 'seren', name: 'The Sun Road' },
+  { a: 'bram', b: 'mira', name: 'Shield & Prayer' },
+];
+export const STATUS = {
+  poison: { name: 'Poison', icon: '☠', color: '#22c55e', tick: 3, turns: 3, desc: '-3 HP at phase start' },
+  burn: { name: 'Burn', icon: '♨', color: '#f97316', tick: 4, turns: 2, desc: '-4 HP at phase start' },
+};
 export const ACHIEVEMENTS = [
   { id: 'first-blood', name: 'First Blood', desc: 'Defeat your first enemy' },
   { id: 'rout', name: 'Clean Sweep', desc: 'Rout a chapter with no hero fallen' },
@@ -122,4 +142,8 @@ export const ACHIEVEMENTS = [
   { id: 'promote', name: 'Ascendant', desc: 'Promote a hero with a Master Seal' },
   { id: 'swift', name: 'Swift Banner', desc: 'Clear a chapter in 6 turns or fewer' },
   { id: 'campaign', name: 'Bannerfall', desc: 'Finish all three chapters' },
+  { id: 'bond', name: 'Bonded Blow', desc: 'Defeat a foe with a support bond active' },
+  { id: 'forge', name: 'Master Smith', desc: 'Forge a weapon at the War Camp' },
+  { id: 'dragonslayer', name: 'Dragonslayer', desc: 'Defeat an enraged boss' },
+  { id: 'hard', name: 'Hard Banner', desc: 'Clear a chapter on Hard difficulty' },
 ];
