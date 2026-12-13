@@ -1,11 +1,13 @@
-// maps.js — terrain table (move cost / defence / avoid / healing) and the three
-// campaign chapters: Emberford Fields (rout), River Chapel (defend), Throne of
-// Cinders (seize). Maps are 14×9; letters are terrain codes.
+// maps.js — terrain table (move cost / defence / avoid / healing / height) and
+// the three campaign chapters: Emberford Fields (rout, petal drift), River
+// Chapel (defend, rain), Throne of Cinders (seize, ember fall, boss nova).
+// Maps are 14×9; letters are terrain codes. Each chapter also scripts its
+// reinforcement waves, treasure chest and deployment tiles.
 export const TERRAIN = {
   '.': { name: 'Plains',   cost: 1, def: 0, avo: 0,  heal: 0, desc: 'Open grass. No bonus.' },
   'R': { name: 'Road',     cost: 1, def: 0, avo: 0,  heal: 0, desc: 'Fast, exposed road.' },
   'F': { name: 'Forest',   cost: 2, def: 1, avo: 20, heal: 0, desc: '+1 Def, +20 avoid. Costs 2 Mov.' },
-  'H': { name: 'Hill',     cost: 2, def: 1, avo: 10, heal: 0, desc: '+1 Def, +10 avoid, +1 bow/tome range feel.' },
+  'H': { name: 'Hill',     cost: 2, def: 1, avo: 10, heal: 0, desc: 'High ground: +1 Def/+10 Avo; attacking from here +1 dmg, +10 hit.' },
   'W': { name: 'River',    cost: 99, def: 0, avo: 0, heal: 0, desc: 'Impassable except at bridges.' },
   'B': { name: 'Bridge',   cost: 1, def: 0, avo: 0,  heal: 0, desc: 'The only way across.' },
   'T': { name: 'Fort',     cost: 2, def: 2, avo: 20, heal: 6, desc: '+2 Def, +20 avoid, heals 6 HP/turn.' },
@@ -13,15 +15,16 @@ export const TERRAIN = {
   'M': { name: 'Mountain', cost: 99, def: 2, avo: 30, heal: 0, desc: 'Impassable crags.' },
   'G': { name: 'Throne',   cost: 1, def: 3, avo: 20, heal: 8, desc: 'Seize with Seren to win Chapter 3.' },
   'S': { name: 'Sand',     cost: 2, def: 0, avo: 5,  heal: 0, desc: 'Slow going for cavalry.' },
+  'C': { name: 'Chest',    cost: 1, def: 0, avo: 0,  heal: 0, desc: 'Treasure! Stand here and Open (Nyx finds extra gold).' },
 };
 export const CHAPTERS = [
   {
     id: 0, name: 'Chapter 1 — Emberford Fields', short: 'Emberford Fields',
     objective: 'Rout the enemy', objectiveType: 'rout', weather: '☀ Clear morning',
-    tint: 'rgba(255,214,120,0.10)', par: 7, reward: 1200,
+    tint: 'rgba(255,214,120,0.10)', par: 7, reward: 1200, particles: 'petal',
     intro: 'Raiders burn the wheat of Emberford. Raise the banner, Seren — drive them from the fields!',
     grid: [
-      '..FF....RR..F.',
+      '..FF..C.RR..F.',
       '.FF..HH.RR....',
       '....V...RR.FF.',
       '..F.....RR....',
@@ -42,14 +45,18 @@ export const CHAPTERS = [
     ],
     villages: { '4,2': { gold: 800, item: 'vulnerary', text: '“Take our savings, Lady Seren — and drive them off!”' },
                 '11,7': { gold: 500, item: 'tonic', text: '“A war tonic from the miller. Give them a taste!”' } },
+    chests: { '6,0': { gold: 600, item: 'antidote' } },
+    reinforcements: [
+      { turn: 4, units: [[13, 2, 'myrmidon', 'Raider'], [13, 6, 'archer', 'Poacher']] },
+    ],
   },
   {
     id: 1, name: 'Chapter 2 — The River Chapel', short: 'River Chapel',
     objective: 'Defend the chapel 6 turns (or rout)', objectiveType: 'defend', defendTurns: 6,
-    weather: '🌧 Warm rain', tint: 'rgba(90,150,255,0.12)', par: 6, reward: 1600,
+    weather: '🌧 Warm rain', tint: 'rgba(90,150,255,0.12)', par: 6, reward: 1600, particles: 'rain',
     intro: 'The Ashen Covenant marches on Mira’s chapel. Hold the bridge until the dawn bell — six turns!',
     grid: [
-      '..FF.WW...FF..',
+      '..FF.WW...FF.C',
       '.....WW..V....',
       '.H...WW...F...',
       '....TWW.......',
@@ -70,11 +77,16 @@ export const CHAPTERS = [
     ],
     villages: { '10,1': { gold: 700, item: 'elixir', text: '“The chapel stores are yours. Hold the bridge!”' },
                 '1,8': { gold: 600, item: 'vulnerary', text: '“We rang the bell early — reinforcements of soup!”' } },
+    chests: { '13,0': { gold: 800, item: 'pureWater' } },
+    reinforcements: [
+      { turn: 3, units: [[13, 3, 'myrmidon', 'Acolyte'], [13, 5, 'fighter', 'Covenant']] },
+      { turn: 5, units: [[13, 4, 'cavalier', 'Lancer'], [12, 8, 'darkmage', 'Hexer']] },
+    ],
   },
   {
     id: 2, name: 'Chapter 3 — Throne of Cinders', short: 'Throne of Cinders',
     objective: 'Seize the throne with Seren (or rout)', objectiveType: 'seize',
-    weather: '🌇 Ember dusk', tint: 'rgba(255,120,60,0.13)', par: 9, reward: 2500,
+    weather: '🌇 Ember dusk', tint: 'rgba(255,120,60,0.16)', par: 9, reward: 2500, particles: 'ember', bossNova: true,
     intro: 'Warlord Malachar waits on the cinder throne. Break his guard, then let Seren seize the seat of Dawnmere!',
     grid: [
       'MM..FF....TTGM',
@@ -85,7 +97,7 @@ export const CHAPTERS = [
       '....F.R.R..F..',
       '..H...R.R...V.',
       '.FF...RRR..F..',
-      '....V....FF...',
+      '....V..C.FF...',
     ],
     spawns: [[1, 4], [2, 3], [1, 6], [2, 5], [0, 4], [2, 2], [0, 6]],
     enemies: [
@@ -98,6 +110,10 @@ export const CHAPTERS = [
     ],
     villages: { '12,6': { gold: 1000, item: 'elixir', text: '“For Dawnmere! Take the elixir and finish him!”' },
                 '4,8': { gold: 800, item: 'tonic', text: '“We kept the old banner hidden. Fly it high.”' } },
+    chests: { '7,8': { gold: 1000, item: 'elixir' } },
+    reinforcements: [
+      { turn: 4, units: [[0, 1, 'myrmidon', 'Duelist'], [0, 7, 'fighter', 'Berserker']] },
+    ],
   },
 ];
 export const CAMPAIGN_NODES = [
