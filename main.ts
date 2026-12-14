@@ -2,12 +2,16 @@
 // best-turn-based-tactics-game contest. Seven named heroes (lord, knight, archer, mage,
 // cleric, cavalier and rogue) fight across three chapters on a bright terrain grid:
 // difficulty select, deployment phase, blue movement ranges, red attack ranges and a
-// danger zone, combat forecasts with the weapon triangle, high ground, support bonds
-// and status odds, combat arts, poison/burn, boss enrage with a telegraphed Cinder
+// danger zone, combat forecasts with the weapon triangle, high ground, support bonds,
+// status odds, a Banner Chain combo meter (consecutive hero hits stack +Hit/+Crit, a
+// miss breaks it), mechanical weather cycling each turn with a now/next forecast
+// (petal storm, downpour, ember squall), pulsing objective markers with S-rank pace
+// pressure, an enemy-phase threat preview in every forecast, combat arts, poison/burn,
+// boss enrage with a telegraphed Cinder
 // Nova AoE, timed reinforcements, items, terrain bonuses, villages, chests and forts,
 // enemy AI phases, EXP and level-ups, weapon durability, a campaign map, a
 // between-battle roster/shop/forge/convoy/promotion screen, victory ratings with an
-// MVP and per-hero battle honours, and 12 achievements. This entrypoint hands the
+// MVP and per-hero battle honours, and 13 achievements. This entrypoint hands the
 // static game/ folder in: it copies
 // game/ and screenshots/ to the output directory and writes dossier.json for the judge,
 // exactly as the kit below describes.
