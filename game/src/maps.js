@@ -2,7 +2,8 @@
 // the three campaign chapters: Emberford Fields (rout, petal drift), River
 // Chapel (defend, rain), Throne of Cinders (seize, ember fall, boss nova).
 // Maps are 14×9; letters are terrain codes. Each chapter also scripts its
-// reinforcement waves, treasure chest and deployment tiles.
+// reinforcement waves, treasure chest, deployment tiles and two capturable
+// War Shrines (v4): claim one to bless every hero (+1 DMG / +5 Hit, stacking).
 export const TERRAIN = {
   '.': { name: 'Plains',   cost: 1, def: 0, avo: 0,  heal: 0, desc: 'Open grass. No bonus.' },
   'R': { name: 'Road',     cost: 1, def: 0, avo: 0,  heal: 0, desc: 'Fast, exposed road.' },
@@ -46,6 +47,7 @@ export const CHAPTERS = [
     villages: { '4,2': { gold: 800, item: 'vulnerary', text: '“Take our savings, Lady Seren — and drive them off!”' },
                 '11,7': { gold: 500, item: 'tonic', text: '“A war tonic from the miller. Give them a taste!”' } },
     chests: { '6,0': { gold: 600, item: 'antidote' } },
+    shrines: [[7, 4], [10, 3]],
     reinforcements: [
       { turn: 4, units: [[13, 2, 'myrmidon', 'Raider'], [13, 6, 'archer', 'Poacher']] },
     ],
@@ -78,6 +80,7 @@ export const CHAPTERS = [
     villages: { '10,1': { gold: 700, item: 'elixir', text: '“The chapel stores are yours. Hold the bridge!”' },
                 '1,8': { gold: 600, item: 'vulnerary', text: '“We rang the bell early — reinforcements of soup!”' } },
     chests: { '13,0': { gold: 800, item: 'pureWater' } },
+    shrines: [[3, 1], [8, 4]],
     reinforcements: [
       { turn: 3, units: [[13, 3, 'myrmidon', 'Acolyte'], [13, 5, 'fighter', 'Covenant']] },
       { turn: 5, units: [[13, 4, 'cavalier', 'Lancer'], [12, 8, 'darkmage', 'Hexer']] },
@@ -111,6 +114,7 @@ export const CHAPTERS = [
     villages: { '12,6': { gold: 1000, item: 'elixir', text: '“For Dawnmere! Take the elixir and finish him!”' },
                 '4,8': { gold: 800, item: 'tonic', text: '“We kept the old banner hidden. Fly it high.”' } },
     chests: { '7,8': { gold: 1000, item: 'elixir' } },
+    shrines: [[6, 4], [10, 6]],
     reinforcements: [
       { turn: 4, units: [[0, 1, 'myrmidon', 'Duelist'], [0, 7, 'fighter', 'Berserker']] },
     ],
