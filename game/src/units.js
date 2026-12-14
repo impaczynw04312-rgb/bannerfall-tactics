@@ -146,4 +146,5 @@ export const ACHIEVEMENTS = [
   { id: 'forge', name: 'Master Smith', desc: 'Forge a weapon at the War Camp' },
   { id: 'dragonslayer', name: 'Dragonslayer', desc: 'Defeat an enraged boss' },
   { id: 'hard', name: 'Hard Banner', desc: 'Clear a chapter on Hard difficulty' },
+  { id: 'chain', name: 'Banner Chain', desc: 'Build a ×5 hit chain in one battle' },
 ];
