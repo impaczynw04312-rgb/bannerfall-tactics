@@ -6,7 +6,9 @@
 // status odds, a Banner Chain combo meter (consecutive hero hits stack +Hit/+Crit, a
 // miss breaks it), mechanical weather cycling each turn with a now/next forecast
 // (petal storm, downpour, ember squall), pulsing objective markers with S-rank pace
-// pressure, an enemy-phase threat preview in every forecast, combat arts, poison/burn,
+// pressure, an enemy-phase threat preview in every forecast, two capturable War
+// Shrines per chapter (claim one: every hero +1 DMG/+5 Hit for the chapter,
+// stacking, claimant healed, offerings of gold), combat arts, poison/burn,
 // boss enrage with a telegraphed Cinder
 // Nova AoE, timed reinforcements, items, terrain bonuses, villages, chests and forts,
 // enemy AI phases, EXP and level-ups, weapon durability, a campaign map, a
