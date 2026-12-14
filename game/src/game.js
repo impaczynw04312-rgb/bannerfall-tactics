@@ -1,4 +1,4 @@
-// game.js — Bannerfall Tactics v2: campaign map with difficulty select,
+// game.js — Bannerfall Tactics v3: campaign map with difficulty select,
 // deployment phase, grid battles (movement + attack ranges, danger zone,
 // combat forecast with weapon triangle / high ground / support bonds /
 // status odds, combat arts, poison & burn, items, terrain, villages, chests,
@@ -7,7 +7,11 @@
 // durability & breaking, between-battle roster/shop/forge/convoy/promotion,
 // victory ratings with MVP + per-hero battle stats, 12 achievements, battle
 // log, minimap, turn-order rail, hit flash / projectiles / particles /
-// screen shake, weather (petals, rain, embers), keyboard + mouse,
+// screen shake, mechanical weather with a next-turn forecast (petal storm,
+// downpour, ember squall), a Banner Chain combo meter (consecutive hero
+// hits stack +Hit/+Crit, a miss breaks it), pulsing objective markers with
+// S-rank turn-pace pressure, enemy-phase threat preview in the forecast,
+// keyboard + mouse,
 // localStorage save and synthesized sound. No network, no assets.
 import { mulberry, clamp, manhattan, key, inBounds, fmt, DIRS } from './util.js';
 import { WEAPONS, ITEMS, CLASSES, HEROES, ENEMY_TYPES, ENEMY_COLORS, BOSS_COLORS, SHOP, ACHIEVEMENTS, BONDS, STATUS, triangle } from './units.js';
@@ -122,6 +126,7 @@ function startChapter(idx, opts = {}) {
     chests: JSON.parse(JSON.stringify(ch.chests || {})), fallen: [], cantoUsed: false,
     kills: 0, startedAt: performance.now(), over: false, wavesDone: new Set(),
     telegraph: null, novaCooldown: 0, deployTiles: ch.spawns.map(([x, y]) => ({ x, y })),
+    chain: 0, chainBest: 0,
   };
   G.screen = 'battle'; G.particles = []; G.projectile = null; G.critBanner = null;
   G.log = [`⚑ ${ch.name} · ${diff.label} difficulty`, `Objective: ${ch.objective}`, ch.intro];
@@ -255,13 +260,65 @@ function charismaBonus(unit) {
   const seren = byId('seren');
   return seren && seren.hp > 0 && seren.id !== unit.id && manhattan(unit, seren) <= 2 ? 10 : 0;
 }
+// ---------- v3: mechanical weather (3-turn cycle, forecast shown in HUD) ----------
+// Phase 0 = chapter weather, 1 = squall (harsher), 2 = calm. Effects apply to
+// both sides and are folded into every combat forecast, so the player can
+// plan around the sky: hold bows in a downpour, loose tomes in an ember squall.
+const WEATHER = {
+  petal: [
+    { icon: '🌸', name: 'Petal drift', desc: 'heroes +5 Hit', heroHit: 5 },
+    { icon: '🌪', name: 'Petal storm', desc: 'ranged −10 Hit · forest +10 Avo', rangedHit: -10, forestAvo: 10 },
+    { icon: '☀', name: 'Clear skies', desc: 'no weather effect' },
+  ],
+  rain: [
+    { icon: '🌧', name: 'Warm rain', desc: 'bows −10 Hit', bowHit: -10 },
+    { icon: '⛈', name: 'Downpour', desc: 'all −10 Hit · forest +10 Avo', allHit: -10, forestAvo: 10 },
+    { icon: '🌦', name: 'Clearing', desc: 'heroes +5 Hit', heroHit: 5 },
+  ],
+  ember: [
+    { icon: '🌇', name: 'Ember dusk', desc: 'tomes +1 dmg', tomeDmg: 1 },
+    { icon: '🔥', name: 'Ember squall', desc: 'tomes +2 dmg · burn +20% · −5 Hit', tomeDmg: 2, burnBonus: 20, allHit: -5 },
+    { icon: '🌙', name: 'Ash calm', desc: 'no weather effect' },
+  ],
+};
+function weatherNow(offset = 0) {
+  const b = B();
+  const table = WEATHER[b.ch.particles] || WEATHER.petal;
+  return table[(((b.turn - 1 + offset) % 3) + 3) % 3];
+}
+// Pulsing objective marker target: the throne to seize, the bridge to hold,
+// or the boss whose rout ends the chapter.
+function objectiveTile() {
+  const b = B();
+  if (b.ch.objectiveType === 'seize') {
+    for (let y = 0; y < GH; y++) for (let x = 0; x < GW; x++)
+      if (terrainCode(x, y) === 'G') return { x, y, label: '🎯 SEIZE' };
+  }
+  if (b.ch.objectiveType === 'defend') return { x: 6, y: 4, label: `🛡 HOLD ${b.ch.defendTurns} TURNS` };
+  const boss = b.units.find((u) => u.boss && u.hp > 0);
+  return boss ? { x: boss.x, y: boss.y, label: '🎯 ROUT THE BOSS' } : null;
+}
+// Enemy-phase threat preview: how many living foes could strike this unit's
+// tile next phase (reachable tile within weapon range; bosses hold position).
+function threatCount(unit) {
+  let n = 0;
+  for (const e of B().units.filter((u) => u.side === 'enemy' && u.hp > 0)) {
+    const [lo, hi] = e.weapon.rng;
+    const tiles = e.boss ? [e] : [...reachable(e).dist.values()];
+    if (tiles.some((t) => { const d = manhattan(t, unit); return d >= lo && d <= hi; })) n++;
+  }
+  return n;
+}
 function strikeCalc(att, def, from, art) {
   const tri = triangle(att.weapon.type, def.weapon.type);
   const magic = att.weapon.type === 'tome';
+  const wx = weatherNow();
+  const chain = att.side === 'player' ? (B().chain || 0) : 0; // Banner Chain bonus
   const highGround = terrainCode(from.x, from.y) === 'H';
   let atk = (magic ? att.mag : att.str) + att.weapon.mt + tri + (att.tonic || 0);
   if (art && att.art.dmg) atk += att.art.dmg;
   if (highGround) atk += 1; // height advantage
+  if (magic && wx.tomeDmg) atk += wx.tomeDmg; // ember sky feeds tomes
   if (att.id === 'isolde' && highGround) atk += 2; // Stormheart
   const terr = terrainAt(def.x, def.y);
   let dmg = atk - ((magic ? def.res + (def.resBonus || 0) : def.def) + terr.def);
@@ -272,12 +329,18 @@ function strikeCalc(att, def, from, art) {
   const attBond = activeBond(att); const defBond = activeBond(def);
   let avo = def.spd * 2 + terr.avo + Math.min(15, defAllies * 5) + (defBond ? 10 : 0);
   if (def.id === 'nyx' && terrainCode(def.x, def.y) === 'F') avo += 20;
+  if (wx.forestAvo && terrainCode(def.x, def.y) === 'F') avo += wx.forestAvo;
   let hit = att.weapon.hit + att.skl * 2 + tri * 15 + charismaBonus(att)
     + Math.min(15, attAllies * 5) + (attBond ? 10 : 0) + (highGround ? 10 : 0) - avo;
   if (att.id === 'wren') hit += 15;
+  hit += chain * 2; // Banner Chain: momentum sharpens every hero blow
+  if (wx.allHit) hit += wx.allHit;
+  if (wx.rangedHit && att.weapon.rng[1] > 1) hit += wx.rangedHit;
+  if (wx.bowHit && att.weapon.type === 'bow') hit += wx.bowHit;
+  if (wx.heroHit && att.side === 'player') hit += wx.heroHit;
   if (art && att.art.hit) hit += att.art.hit;
   hit = clamp(Math.round(hit), 0, 100);
-  let crit = att.weapon.crit + Math.floor(att.skl / 2) - Math.floor(def.skl / 2) + (attBond ? 10 : 0);
+  let crit = att.weapon.crit + Math.floor(att.skl / 2) - Math.floor(def.skl / 2) + (attBond ? 10 : 0) + chain;
   if (art && att.art.crit) crit += att.art.crit;
   crit = clamp(crit, 0, 100);
   const strikes = att.spd >= def.spd + 4 ? 2 : 1;
@@ -285,7 +348,8 @@ function strikeCalc(att, def, from, art) {
   let status = att.weapon.status ? { type: att.weapon.status, chance: att.weapon.statusChance || 40 } : null;
   if (art && att.id === 'isolde') status = { type: 'burn', chance: 100 };
   if (art && att.id === 'nyx') status = { type: 'poison', chance: 100 };
-  return { dmg, hit, crit, strikes, tri, highGround, bond: attBond, allies: attAllies, status };
+  if (status && status.type === 'burn' && wx.burnBonus) status = { ...status, chance: Math.min(100, status.chance + wx.burnBonus) };
+  return { dmg, hit, crit, strikes, tri, highGround, bond: attBond, allies: attAllies, status, chain, weather: wx };
 }
 function forecast(att, def, from = { x: att.x, y: att.y }, art = false) {
   const main = strikeCalc(att, def, from, art);
@@ -348,7 +412,7 @@ function targetsInRange(u, side) {
 }
 function openForecast(att, def, art) {
   const b = B();
-  b.forecast = { attId: att.id, defId: def.id, art, calc: forecast(att, def, { x: att.x, y: att.y }, art) };
+  b.forecast = { attId: att.id, defId: def.id, art, calc: forecast(att, def, { x: att.x, y: att.y }, art), threat: threatCount(att) };
   b.mode = 'forecast';
   sfx.cursor();
 }
@@ -390,6 +454,13 @@ async function resolveCombat(att, def, art) {
         if (a.side === 'player') { G.stats.crits++; unlock('crit'); }
       } else sfx.hurt();
       log(`${a.name} hits ${d.name} for ${dmg}${crit ? ' (CRITICAL!)' : ''}. ${d.name} HP ${d.hp}/${d.maxhp}.`);
+      if (a.side === 'player') { // Banner Chain grows: +1 per hit, +2 per kill (cap ×8)
+        b.chain = Math.min(8, (b.chain || 0) + (d.hp <= 0 ? 2 : 1));
+        b.chainBest = Math.max(b.chainBest || 0, b.chain);
+        if (b.chain >= 2) floater(a.x, a.y, `🔥 Chain ×${b.chain}`, '#fb923c', 19);
+        if (b.chain === 4 || b.chain === 8) log(`🔥 Banner Chain ×${b.chain}! Heroes gain +${b.chain * 2} Hit / +${b.chain} Crit — a miss breaks it.`);
+        if (b.chain >= 5) unlock('chain');
+      }
       a.gauge = clamp(a.gauge + 34, 0, 100); d.gauge = clamp(d.gauge + 22, 0, 100);
       if (c.status && d.hp > 0 && rng() * 100 < c.status.chance) applyStatus(d, c.status.type);
       if (a.weapon.uses > 0) {
@@ -401,6 +472,7 @@ async function resolveCombat(att, def, art) {
     } else {
       floater(d.x, d.y, 'MISS', '#bae6fd', 21); sfx.miss();
       log(`${a.name} misses ${d.name} (${c.hit}% hit).`);
+      if (a.side === 'player' && b.chain > 0) { log(`💨 The Banner Chain ×${b.chain} breaks on the miss!`); b.chain = 0; }
     }
     await sleep(330);
   }
@@ -575,7 +647,7 @@ function syncHeroesBack() {
 function victory(reason) {
   const b = B(); b.over = true;
   syncHeroesBack();
-  const reward = Math.round(b.ch.reward * DIFFICULTIES[G.difficulty].reward);
+  const reward = Math.round(b.ch.reward * DIFFICULTIES[G.difficulty].reward) + (b.chainBest || 0) * 25; // chain spoils
   G.gold += reward;
   if (G.difficulty === 'hard') unlock('hard');
   const heroStats = b.units.filter((u) => u.side === 'player').map((u) => ({
@@ -587,7 +659,7 @@ function victory(reason) {
   G.unlocked = Math.max(G.unlocked, Math.min(3, b.idx + 2));
   const score = (b.turn <= b.ch.par ? 2 : b.turn <= b.ch.par + 3 ? 1 : 0) + (b.fallen.length === 0 ? 2 : b.fallen.length === 1 ? 1 : 0);
   const rating = ['C', 'C', 'B', 'A', 'S'][score];
-  G.lastVictory = { idx: b.idx, reason, reward, rating, turns: b.turn, fallen: [...b.fallen], kills: b.kills, heroStats, mvp: heroStats[0], difficulty: G.difficulty };
+  G.lastVictory = { idx: b.idx, reason, reward, rating, turns: b.turn, fallen: [...b.fallen], kills: b.kills, heroStats, mvp: heroStats[0], difficulty: G.difficulty, chainBest: b.chainBest || 0 };
   if (!b.fallen.length) unlock('rout');
   if (b.turn <= 6) unlock('swift');
   if (G.cleared.length >= 3) unlock('campaign');
@@ -726,6 +798,9 @@ async function endTurn() {
     }
   }
   b.phase = 'player'; b.mode = 'idle';
+  b.chain = Math.floor((b.chain || 0) / 2); // momentum cools between turns
+  const wxNow = weatherNow(); const wxNext = weatherNow(1);
+  log(`${wxNow.icon} Weather: ${wxNow.name} (${wxNow.desc}). Next turn: ${wxNext.icon} ${wxNext.name}.`);
   for (const u of b.units.filter((x) => x.hp > 0)) {
     u.acted = false;
     const terr = terrainAt(u.x, u.y);
@@ -843,7 +918,8 @@ function drawBattle(t) {
   panel(ctx, 8, 6, W - 16, 50, 'rgba(69,26,3,0.92)', '#fbbf24');
   text(ctx, '⚑ BANNERFALL TACTICS', 20, 31, 21, '#fde68a', '800');
   text(ctx, ch.name, 330, 22, 16, '#fff7ed', '800');
-  text(ctx, `🎯 ${ch.objective}   ·   ${DIFFICULTIES[G.difficulty].icon} ${DIFFICULTIES[G.difficulty].label}`, 330, 42, 12.5, '#fed7aa', '600');
+  const pace = b.turn <= ch.par ? `⏳ S-pace ≤${ch.par} (${ch.par - b.turn + 1} left)` : b.turn <= ch.par + 3 ? '⏳ rating slipping…' : '⏳ par long gone';
+  text(ctx, `🎯 ${ch.objective}  ·  ${DIFFICULTIES[G.difficulty].icon}  ·  ${pace}`, 330, 42, 12, '#fed7aa', '600');
   const enemiesLeft = b.units.filter((u) => u.side === 'enemy' && u.hp > 0).length;
   const heroesLeft = b.units.filter((u) => u.side === 'player' && u.hp > 0).length;
   text(ctx, `Turn ${b.turn}`, 782, 22, 17, '#fff', '800', 'center');
@@ -997,6 +1073,23 @@ function drawBattle(t) {
     ctx.strokeStyle = 'rgba(255,247,237,0.75)'; ctx.lineWidth = 1.1; ctx.stroke();
     text(ctx, u.name, nx, ny + 0.5, 11.5, '#ffffff', '800', 'center', 'Arial');
   }
+  // pulsing objective marker — where this map ends, always in frame
+  const obj = objectiveTile();
+  if (obj) {
+    const ox = GX + obj.x * TILE + TILE / 2; const oy = GY + obj.y * TILE + TILE / 2;
+    const pulse = 0.5 + Math.sin(t / 260) * 0.5;
+    ctx.strokeStyle = `rgba(251,191,36,${0.55 + pulse * 0.45})`; ctx.lineWidth = 3.4;
+    ctx.strokeRect(GX + obj.x * TILE + 3, GY + obj.y * TILE + 3, TILE - 6, TILE - 6);
+    ctx.beginPath(); ctx.arc(ox, oy, 13 + pulse * 5, 0, 7);
+    ctx.strokeStyle = `rgba(245,158,11,${0.35 + pulse * 0.4})`; ctx.lineWidth = 2.6; ctx.stroke();
+    const ly = obj.y === 0 ? GY + TILE + 13 : GY + obj.y * TILE - 9 + Math.sin(t / 300) * 2.5;
+    ctx.font = '800 11.5px Arial';
+    const lw = ctx.measureText(obj.label).width + 16;
+    rr(ctx, Math.min(Math.max(ox - lw / 2, GX + 2), GX + GW * TILE - lw - 2), ly - 9, lw, 18, 9);
+    ctx.fillStyle = 'rgba(180,83,9,0.94)'; ctx.fill();
+    ctx.strokeStyle = '#fde68a'; ctx.lineWidth = 1.4; ctx.stroke();
+    text(ctx, obj.label, Math.min(Math.max(ox, GX + lw / 2 + 2), GX + GW * TILE - lw / 2 - 2), ly + 0.5, 11.5, '#fff7ed', '800', 'center', 'Arial');
+  }
   drawWeather(t);
   drawParticles(t);
   if (G.projectile) {
@@ -1127,12 +1220,16 @@ function drawRightPanel(t) {
     if (c.highGround) notes.push('⛰ High ground +1 dmg / +10 hit');
     if (c.status) notes.push(`${STATUS[c.status.type].icon} May inflict ${STATUS[c.status.type].name} (${c.status.chance}%)`);
     if (def.boss && !def.enraged && def.hp - c.dmg * c.strikes <= def.maxhp / 2 && !lethal) notes.push('♛ Warning: this enrages the boss!');
-    text(ctx, lethal ? '☠ LETHAL — this defeats the foe!' : notes[0], x + w / 2, GY + 282, 13,
+    text(ctx, lethal ? '☠ LETHAL — this defeats the foe!' : notes[0], x + w / 2, GY + 274, 13,
       lethal ? '#b91c1c' : c.tri > 0 ? '#15803d' : c.tri < 0 ? '#b91c1c' : '#78716c', '800', 'center');
     text(ctx, notes.slice(lethal ? 0 : 1).join(' · ') || `${att.weapon.name} vs ${def.weapon.name}`,
-      x + w / 2, GY + 300, 10.5, '#7c3aed', '800', 'center');
-    button(x + 14, GY + 356 - 42, 118, 34, '⚔ Attack!', () => doAttack(b.forecast.art), { color: ['#f87171', '#dc2626'], fg: '#fff' });
-    button(x + w - 132, GY + 356 - 42, 118, 34, '↩ Cancel', () => { b.forecast = null; b.mode = b.movedFrom ? 'menu' : 'move'; sfx.cancel(); });
+      x + w / 2, GY + 288, 10.5, '#7c3aed', '800', 'center');
+    const chainTxt = c.chain ? `🔥 Chain ×${c.chain} +${c.chain * 2} Hit/+${c.chain} Crit` : '🔥 Chain ×0 — land hits to build it';
+    const threatTxt = b.forecast.threat ? `⚠ ${b.forecast.threat} foe${b.forecast.threat === 1 ? '' : 's'} can strike ${att.name} next phase` : `🛡 No foe can reach ${att.name} next phase`;
+    text(ctx, `${chainTxt} · ${c.weather.icon} ${c.weather.name}`, x + w / 2, GY + 300, 10.5, '#c2410c', '800', 'center');
+    text(ctx, threatTxt, x + w / 2, GY + 312, 10, '#991b1b', '800', 'center');
+    button(x + 14, GY + 320, 118, 32, '⚔ Attack!', () => doAttack(b.forecast.art), { color: ['#f87171', '#dc2626'], fg: '#fff' });
+    button(x + w - 132, GY + 320, 118, 32, '↩ Cancel', () => { b.forecast = null; b.mode = b.movedFrom ? 'menu' : 'move'; sfx.cancel(); });
   } else if (sel || hoverUnit) {
     const u = sel || hoverUnit;
     unitCard(u, x, GY, w, 252, { fill: u.side === 'enemy' ? 'rgba(254,242,242,0.97)' : 'rgba(255,251,235,0.97)' });
@@ -1168,6 +1265,7 @@ function drawRightPanel(t) {
       '⚔ Forecast: DMG / HIT / CRIT, counters, bonds, status.',
       '♥ Adjacent allies +Hit/Avoid; bonded pairs even more.',
       '☠♨ Poison & burn tick each phase — Mira cures them.',
+      '🔥 Chain hits for +Hit/Crit; weather shifts every turn.',
       '⌨ Arrows+Enter · Tab next hero · E end turn · D danger.',
     ];
     lines.forEach((s, i) => wrap(s, x + 14, GY + 128 + i * 25, w - 28, 12, '#57534e', 15));
@@ -1188,6 +1286,8 @@ function drawMinimap(x, y, w, h) {
     ctx.fillStyle = 'rgba(220,38,38,0.85)';
     ctx.fillRect(ox + tile.x * cw, oy + tile.y * chh, cw - 0.6, chh - 0.6);
   }
+  const objTile = objectiveTile();
+  if (objTile) text(ctx, '★', ox + (objTile.x + 0.5) * cw, oy + (objTile.y + 0.5) * chh, 13, '#d97706', '800', 'center', 'Arial');
   for (const u of b.units.filter((z) => z.hp > 0)) {
     ctx.fillStyle = u.side === 'player' ? '#2563eb' : '#dc2626';
     ctx.beginPath(); ctx.arc(ox + (u.x + 0.5) * cw, oy + (u.y + 0.5) * chh, u.boss ? 4.4 : 3.2, 0, 7); ctx.fill();
@@ -1251,6 +1351,24 @@ function drawBottomBar(t) {
     text(ctx, String(u.spd), x + 42, y + 14, 13, u.side === 'player' && !u.acted ? '#fff' : '#292524', '800', 'center', 'Arial');
     text(ctx, u.name.slice(0, 7), x + 26, y + 40, 8.5, u.side === 'player' && !u.acted ? '#fff' : '#44403c', '800', 'center', 'Arial');
   });
+  // v3 strip: Banner Chain meter + weather forecast (now → next turn)
+  {
+    const sx = 848; const sy = 600; const sw = W - 16 - sx;
+    rr(ctx, sx, sy, sw, 50, 8); ctx.fillStyle = 'rgba(69,26,3,0.92)'; ctx.fill();
+    ctx.strokeStyle = '#f59e0b'; ctx.lineWidth = 1.6; ctx.stroke();
+    const chain = b.chain || 0;
+    text(ctx, `🔥 BANNER CHAIN ×${chain}`, sx + 12, sy + 17, 14.5, chain ? '#fdba74' : '#d6d3d1', '800');
+    for (let i = 0; i < 8; i++) {
+      ctx.beginPath(); ctx.arc(sx + 168 + i * 15, sy + 16, 6, 0, 7);
+      ctx.fillStyle = i < chain ? (i >= 5 ? '#ef4444' : '#f97316') : 'rgba(255,247,237,0.22)'; ctx.fill();
+      ctx.strokeStyle = 'rgba(253,230,138,0.7)'; ctx.lineWidth = 1; ctx.stroke();
+    }
+    text(ctx, chain ? `+${chain * 2} Hit/+${chain} Crit` : 'hit to build · miss breaks it',
+      sx + sw - 12, sy + 17, 11.5, '#fde68a', '800', 'right');
+    const wx = weatherNow(); const wxN = weatherNow(1);
+    text(ctx, `${wx.icon} ${wx.name}: ${wx.desc}`, sx + 12, sy + 38, 12, '#fff7ed', '700');
+    text(ctx, `next ${wxN.icon} ${wxN.name}`, sx + sw - 12, sy + 38, 11.5, '#bae6fd', '800', 'right');
+  }
   text(ctx, '📜 BATTLE LOG', 20, 660, 12.5, '#451a03', '800');
   G.log.slice(-3).forEach((s, i) => {
     text(ctx, s.length > 118 ? s.slice(0, 118) + '…' : s, 140, 660 + i * 17, 12, i === 2 ? '#292524' : '#78716c', i === 2 ? '700' : '600');
@@ -1496,6 +1614,7 @@ function drawVictory(t) {
     ['✚ Heroes fallen', v.fallen.length ? v.fallen.map((id) => heroDef(id).name).join(', ') : 'None — flawless!'],
     ['💰 Chapter reward', `+${fmt(v.reward)} gold`],
     ['💰 Treasury', `${fmt(G.gold)} gold`],
+    ['🔥 Best Banner Chain', `×${v.chainBest || 0} (+${(v.chainBest || 0) * 25}g spoils)`],
     ['🏆 Achievements', `${G.achievements.size}/${ACHIEVEMENTS.length}`],
   ];
   rows.forEach(([label, val], i) => {
@@ -1560,10 +1679,11 @@ function drawHelp() {
     ['♛ Bosses', 'Bosses enrage at half HP (+Str/Spd). Malachar telegraphs a 3×3 Cinder Nova — red tiles detonate next enemy phase, so move out! Reinforcements arrive on schedule.'],
     ['🌲 Terrain', 'Forest +1Def/+20Avo · Hill high ground (+1 dmg/+10 hit attacking) · Fort heals 6 · Village & chest: stand there to claim · River/mountains impassable.'],
     ['🎒 War Camp', 'Shop, forge weapons +1 Mt (max +3; weapons break at 0 uses!), move items through the convoy, promote Lv 3+ heroes with a Master Seal.'],
+    ['🔥 Chain & sky', 'Hero hits build the Banner Chain (×8): +2 Hit/+1 Crit per link, kills double, a miss breaks it. Weather cycles each turn with real effects (HUD shows now → next). Gold marker = objective; beat par for S-pace.'],
     ['⌨ Keys', 'Arrows/WASD cursor · Enter confirm/Begin · Tab next hero · E end turn · D danger zone · H help · M mute · Esc cancel. Progress saves automatically.'],
   ];
   lines.forEach(([head, body], i) => {
-    const y = 138 + i * 47;
+    const y = 134 + i * 43;
     text(ctx, head, 276, y, 15.5, '#7c2d12', '800');
     wrap(body, 430, y, 560, 13.5, '#44403c', 18);
   });
@@ -1738,7 +1858,7 @@ function stageShot(name) {
       { id: 'bram', name: 'Bram', level: 7, dmg: 33, kills: 0, heals: 0, fallen: false, score: 33 },
     ];
     G.lastVictory = { idx: 2, reason: 'Seren seizes the Throne of Cinders — Dawnmere is free and the banner flies again!',
-      reward: 3750, rating: 'S', turns: 7, fallen: [], kills: 9, heroStats, mvp: heroStats[0], difficulty: 'hard' };
+      reward: 3750, rating: 'S', turns: 7, fallen: [], kills: 9, heroStats, mvp: heroStats[0], difficulty: 'hard', chainBest: 8 };
     startChapter(2, { skipDeploy: true }); G.screen = 'victory'; G.banner = null;
   } else { // cover: Chapter 3 boss fight — forecast, bonds, status, nova telegraph, danger zone
     G.difficulty = 'hard';
@@ -1749,6 +1869,7 @@ function stageShot(name) {
     heroState('seren').forge = 2;
     startChapter(2, { skipDeploy: true });
     const b = B(); b.turn = 5; b.danger = true; G.banner = null;
+    b.chain = 5; b.chainBest = 7; // Banner Chain mid-streak; turn 5 = ember squall
     const place = (id, x, y, hp) => { const u = byId(id); u.x = x; u.y = y; if (hp) u.hp = hp; return u; };
     place('seren', 8, 4); place('bram', 8, 5); place('cassian', 7, 3);
     place('mira', 6, 5); place('isolde', 6, 4); place('wren', 5, 6); place('nyx', 5, 5);
@@ -1769,8 +1890,8 @@ function stageShot(name) {
       '♛ MALACHAR is ENRAGED! Cinder Nova telegraphed on the red tiles — move out!',
       '♥ Oathbound: Seren and Bram stand together (+10 Hit/Crit/Avoid).',
       '☠ Nyx’s Shadowstep poisons the Berserker. ♨ Bram is burning — Mira, cure him!',
-      '⚠ Reinforcements arrived from the west. Danger zone shown (D).',
-      '✦ Seren’s Dawnfall Strike is READY — forecast vs the poisoned Berserker!',
+      '🔥 Banner Chain ×5! Heroes +10 Hit / +5 Crit — a miss breaks it. 🔥 Ember squall: tomes +2 dmg.',
+      '✦ Seren’s Dawnfall Strike is READY — forecast vs the poisoned Berserker! 🎯 Seize the throne (gold marker).',
     ];
     const seren = byId('seren');
     selectUnit(seren);
@@ -1823,7 +1944,7 @@ requestAnimationFrame(frame);
 window.__game = G;
 window.__bannerfall = {
   startChapter, beginBattle, selectUnit, tileClick, endTurn, byId, forecast, reachable,
-  activeBond, telegraphNova, applyStatus, openChest, menuActions,
+  activeBond, telegraphNova, applyStatus, openChest, menuActions, weatherNow, objectiveTile, threatCount,
   tileCenter: (x, y) => ({ x: GX + x * TILE + TILE / 2, y: GY + y * TILE + TILE / 2 }),
   forceVictory: () => victory('Rout complete — every enemy defeated!'),
 };
