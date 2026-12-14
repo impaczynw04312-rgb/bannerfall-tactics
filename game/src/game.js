@@ -127,6 +127,8 @@ function startChapter(idx, opts = {}) {
     kills: 0, startedAt: performance.now(), over: false, wavesDone: new Set(),
     telegraph: null, novaCooldown: 0, deployTiles: ch.spawns.map(([x, y]) => ({ x, y })),
     chain: 0, chainBest: 0,
+    shrines: (ch.shrines || []).map(([x, y]) => ({ x, y, claimed: false })),
+    shrineBlessing: 0, // v4: +1 DMG / +5 Hit for all heroes per claimed shrine
   };
   G.screen = 'battle'; G.particles = []; G.projectile = null; G.critBanner = null;
   G.log = [`⚑ ${ch.name} · ${diff.label} difficulty`, `Objective: ${ch.objective}`, ch.intro];
@@ -314,10 +316,12 @@ function strikeCalc(att, def, from, art) {
   const magic = att.weapon.type === 'tome';
   const wx = weatherNow();
   const chain = att.side === 'player' ? (B().chain || 0) : 0; // Banner Chain bonus
+  const blessing = att.side === 'player' ? (B().shrineBlessing || 0) : 0; // War Shrine blessing
   const highGround = terrainCode(from.x, from.y) === 'H';
   let atk = (magic ? att.mag : att.str) + att.weapon.mt + tri + (att.tonic || 0);
   if (art && att.art.dmg) atk += att.art.dmg;
   if (highGround) atk += 1; // height advantage
+  atk += blessing; // each claimed shrine sharpens every hero blow
   if (magic && wx.tomeDmg) atk += wx.tomeDmg; // ember sky feeds tomes
   if (att.id === 'isolde' && highGround) atk += 2; // Stormheart
   const terr = terrainAt(def.x, def.y);
@@ -334,6 +338,7 @@ function strikeCalc(att, def, from, art) {
     + Math.min(15, attAllies * 5) + (attBond ? 10 : 0) + (highGround ? 10 : 0) - avo;
   if (att.id === 'wren') hit += 15;
   hit += chain * 2; // Banner Chain: momentum sharpens every hero blow
+  hit += blessing * 5; // War Shrine blessing steadies hero aim
   if (wx.allHit) hit += wx.allHit;
   if (wx.rangedHit && att.weapon.rng[1] > 1) hit += wx.rangedHit;
   if (wx.bowHit && att.weapon.type === 'bow') hit += wx.bowHit;
@@ -349,7 +354,7 @@ function strikeCalc(att, def, from, art) {
   if (art && att.id === 'isolde') status = { type: 'burn', chance: 100 };
   if (art && att.id === 'nyx') status = { type: 'poison', chance: 100 };
   if (status && status.type === 'burn' && wx.burnBonus) status = { ...status, chance: Math.min(100, status.chance + wx.burnBonus) };
-  return { dmg, hit, crit, strikes, tri, highGround, bond: attBond, allies: attAllies, status, chain, weather: wx };
+  return { dmg, hit, crit, strikes, tri, highGround, bond: attBond, allies: attAllies, status, chain, weather: wx, blessing };
 }
 function forecast(att, def, from = { x: att.x, y: att.y }, art = false) {
   const main = strikeCalc(att, def, from, art);
@@ -623,6 +628,26 @@ async function openChest(u) {
   sfx.chest(); burst(u.x, u.y, '#fbbf24', 24, 150);
   floater(u.x, u.y, `+${chest.gold + bonus} gold!`, '#fde68a', 22);
   log(`✦ Chest opened: +${chest.gold + bonus} gold${bonus ? ' (Locktouch bonus +300)' : ''}${chest.item ? `, ${ITEMS[chest.item].name}` : ''}.`);
+  await finishUnit(u);
+}
+// v4 War Shrines: two capturable shrines per chapter. A hero standing on an
+// unclaimed shrine claims it as their action: every hero gains a permanent
+// chapter blessing (+1 DMG / +5 Hit, stacking to x2), the claimant is healed
+// 12 HP and the shrine yields 250 gold in offerings. Foes cannot claim —
+// but a foe standing on a shrine blocks the claim until driven off.
+async function claimShrine(u) {
+  const b = B();
+  const shrine = b.shrines.find((s) => s.x === u.x && s.y === u.y && !s.claimed);
+  if (!shrine) return;
+  shrine.claimed = true;
+  b.shrineBlessing = (b.shrineBlessing || 0) + 1;
+  const healed = Math.min(12, u.maxhp - u.hp);
+  u.hp += healed;
+  G.gold += 250;
+  sfx.heal(); sfx.coin();
+  burst(u.x, u.y, '#fbbf24', 26, 160);
+  floater(u.x, u.y, `⛩ BLESSING ×${b.shrineBlessing}!`, '#fde68a', 24);
+  log(`⛩ ${u.name} claims the War Shrine! All heroes +1 DMG / +5 Hit (blessing ×${b.shrineBlessing}), +250 gold${healed ? `, ${u.name} +${healed} HP` : ''}.`);
   await finishUnit(u);
 }
 function checkEnd() {
@@ -918,8 +943,9 @@ function drawBattle(t) {
   panel(ctx, 8, 6, W - 16, 50, 'rgba(69,26,3,0.92)', '#fbbf24');
   text(ctx, '⚑ BANNERFALL TACTICS', 20, 31, 21, '#fde68a', '800');
   text(ctx, ch.name, 330, 22, 16, '#fff7ed', '800');
-  const pace = b.turn <= ch.par ? `⏳ S-pace ≤${ch.par} (${ch.par - b.turn + 1} left)` : b.turn <= ch.par + 3 ? '⏳ rating slipping…' : '⏳ par long gone';
-  text(ctx, `🎯 ${ch.objective}  ·  ${DIFFICULTIES[G.difficulty].icon}  ·  ${pace}`, 330, 42, 12, '#fed7aa', '600');
+  const pace = b.turn <= ch.par ? `⏳ S-pace ≤${ch.par} · ${ch.par - b.turn + 1} left` : b.turn <= ch.par + 3 ? '⏳ rating slipping…' : '⏳ par long gone';
+  const shrinesClaimed = b.shrines.filter((s) => s.claimed).length;
+  text(ctx, `🎯 ${ch.objective}  ·  ${pace}  ·  ⛩ ${shrinesClaimed}/${b.shrines.length}`, 330, 42, 12, '#fed7aa', '600');
   const enemiesLeft = b.units.filter((u) => u.side === 'enemy' && u.hp > 0).length;
   const heroesLeft = b.units.filter((u) => u.side === 'player' && u.hp > 0).length;
   text(ctx, `Turn ${b.turn}`, 782, 22, 17, '#fff', '800', 'center');
@@ -1004,7 +1030,7 @@ function drawBattle(t) {
     const reachTiles = [...b.reachable.values()];
     if (b.mode !== 'menu') {
       const atk = attackTilesFrom(sel, reachTiles.length ? reachTiles : [sel]);
-      ctx.fillStyle = 'rgba(239,68,68,0.58)';
+      ctx.fillStyle = 'rgba(239,68,68,0.40)';
       for (const k of atk) {
         if (b.reachable.has(k)) continue;
         const [x, y] = k.split(',').map(Number);
@@ -1013,7 +1039,7 @@ function drawBattle(t) {
         ctx.strokeRect(GX + x * TILE + 2.5, GY + y * TILE + 2.5, TILE - 5, TILE - 5);
       }
     }
-    ctx.fillStyle = 'rgba(37,99,235,0.62)';
+    ctx.fillStyle = 'rgba(37,99,235,0.42)';
     for (const tile of reachTiles) {
       if (tile.x === sel.x && tile.y === sel.y) continue;
       ctx.fillRect(GX + tile.x * TILE + 2, GY + tile.y * TILE + 2, TILE - 4, TILE - 4);
@@ -1059,12 +1085,46 @@ function drawBattle(t) {
     ctx.strokeStyle = '#fff7ed'; ctx.lineWidth = 1.8; ctx.stroke();
     text(ctx, '♥', mx, my + 1, 12, '#fff', '800', 'center');
   }
+  // v4 War Shrines — golden arch + hanging banner; claimed turns Dawnmere blue
+  for (const s of b.shrines) {
+    const sx = GX + s.x * TILE; const sy = GY + s.y * TILE;
+    const pulse = 0.5 + Math.sin(t / 300 + s.x) * 0.5;
+    ctx.strokeStyle = s.claimed ? 'rgba(37,99,235,0.85)' : `rgba(245,158,11,${0.55 + pulse * 0.45})`;
+    ctx.lineWidth = 3; ctx.strokeRect(sx + 3, sy + 3, TILE - 6, TILE - 6);
+    ctx.fillStyle = 'rgba(120,53,15,0.35)';
+    ctx.beginPath(); ctx.ellipse(sx + TILE / 2, sy + TILE - 7, TILE * 0.38, 6, 0, 0, 7); ctx.fill();
+    ctx.fillStyle = '#d6d3d1'; ctx.strokeStyle = '#78716c'; ctx.lineWidth = 1.4;
+    ctx.fillRect(sx + 9, sy + 18, 7, TILE - 26); ctx.strokeRect(sx + 9, sy + 18, 7, TILE - 26);
+    ctx.fillRect(sx + TILE - 16, sy + 18, 7, TILE - 26); ctx.strokeRect(sx + TILE - 16, sy + 18, 7, TILE - 26);
+    ctx.fillStyle = s.claimed ? '#1d4ed8' : '#b45309';
+    ctx.beginPath(); ctx.moveTo(sx + 3, sy + 20); ctx.lineTo(sx + TILE / 2, sy + 4);
+    ctx.lineTo(sx + TILE - 3, sy + 20); ctx.lineTo(sx + TILE - 8, sy + 20);
+    ctx.lineTo(sx + TILE / 2, sy + 10); ctx.lineTo(sx + 8, sy + 20); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = '#fde68a'; ctx.lineWidth = 1.4; ctx.stroke();
+    const sway = Math.sin(t / 420 + s.x * 2) * 2;
+    ctx.fillStyle = s.claimed ? '#2563eb' : '#f59e0b';
+    ctx.beginPath(); ctx.moveTo(sx + TILE / 2 - 8, sy + 16); ctx.lineTo(sx + TILE / 2 + 8, sy + 16);
+    ctx.lineTo(sx + TILE / 2 + 8 + sway, sy + 34); ctx.lineTo(sx + TILE / 2 + sway, sy + 29);
+    ctx.lineTo(sx + TILE / 2 - 8 + sway, sy + 34); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = '#fff7ed'; ctx.lineWidth = 1.2; ctx.stroke();
+    text(ctx, s.claimed ? '✓' : '⛩', sx + TILE / 2 + sway * 0.5, sy + 24, 11, '#fff7ed', '800', 'center', 'Arial');
+    if (!unitAt(s.x, s.y)) {
+      ctx.font = '800 10px Arial';
+      const label = s.claimed ? '⛩ CLAIMED' : '⛩ SHRINE';
+      const lw = ctx.measureText(label).width + 12;
+      rr(ctx, sx + TILE / 2 - lw / 2, sy + TILE - 15, lw, 14, 7);
+      ctx.fillStyle = s.claimed ? 'rgba(30,58,138,0.9)' : 'rgba(180,83,9,0.94)'; ctx.fill();
+      text(ctx, label, sx + TILE / 2, sy + TILE - 7.5, 10, '#fff7ed', '800', 'center', 'Arial');
+    }
+  }
   // units
   const sorted = [...b.units].filter((u) => u.hp > 0).sort((a, z) => a.y - z.y);
   for (const u of sorted) {
     unitSprite(ctx, u, GX + u.x * TILE + TILE / 2 + (u.animX || 0), GY + u.y * TILE + TILE / 2 + (u.animY || 0), TILE, t,
       { acted: u.side === 'player' && u.acted && b.phase !== 'deploy', bonded: !!activeBond(u),
         enraged: u.enraged, flash: t < (u.flashUntil || 0) });
+    // name plates only where they help: heroes, the boss, the forecast target
+    if (!(u.side === 'player' || u.boss || (b.forecast && b.forecast.defId === u.id))) continue;
     ctx.font = '800 11.5px Arial';
     const nw = ctx.measureText(u.name).width + 12;
     const nx = GX + u.x * TILE + TILE / 2; const ny = GY + u.y * TILE + 9;
@@ -1082,13 +1142,14 @@ function drawBattle(t) {
     ctx.strokeRect(GX + obj.x * TILE + 3, GY + obj.y * TILE + 3, TILE - 6, TILE - 6);
     ctx.beginPath(); ctx.arc(ox, oy, 13 + pulse * 5, 0, 7);
     ctx.strokeStyle = `rgba(245,158,11,${0.35 + pulse * 0.4})`; ctx.lineWidth = 2.6; ctx.stroke();
-    const ly = obj.y === 0 ? GY + TILE + 13 : GY + obj.y * TILE - 9 + Math.sin(t / 300) * 2.5;
+    const ly = obj.y === 0 ? GY + 30 : GY + obj.y * TILE - 9 + Math.sin(t / 300) * 2.5;
+    const labelCx = obj.y === 0 ? ox - TILE * 1.15 : ox;
     ctx.font = '800 11.5px Arial';
     const lw = ctx.measureText(obj.label).width + 16;
-    rr(ctx, Math.min(Math.max(ox - lw / 2, GX + 2), GX + GW * TILE - lw - 2), ly - 9, lw, 18, 9);
+    rr(ctx, Math.min(Math.max(labelCx - lw / 2, GX + 2), GX + GW * TILE - lw - 2), ly - 9, lw, 18, 9);
     ctx.fillStyle = 'rgba(180,83,9,0.94)'; ctx.fill();
     ctx.strokeStyle = '#fde68a'; ctx.lineWidth = 1.4; ctx.stroke();
-    text(ctx, obj.label, Math.min(Math.max(ox, GX + lw / 2 + 2), GX + GW * TILE - lw / 2 - 2), ly + 0.5, 11.5, '#fff7ed', '800', 'center', 'Arial');
+    text(ctx, obj.label, Math.min(Math.max(labelCx, GX + lw / 2 + 2), GX + GW * TILE - lw / 2 - 2), ly + 0.5, 11.5, '#fff7ed', '800', 'center', 'Arial');
   }
   drawWeather(t);
   drawParticles(t);
@@ -1174,7 +1235,7 @@ function drawRightPanel(t) {
   drawMinimap(x, GY + 504 - 92, w, 92);
   panel(ctx, x, GY + 364, w, 44, 'rgba(255,251,235,0.95)');
   text(ctx, '🌲 Forest +20 Avo · ⛰ Hill = high ground · 🏰 Fort heals', x + w / 2, GY + 378, 11, '#365314', '800', 'center');
-  text(ctx, '🟦 move range · 🟥 attack reach · ⚠ danger zone (D)', x + w / 2, GY + 396, 11.5, '#7c2d12', '800', 'center');
+  text(ctx, '🟦 move · 🟥 attack · ⛩ claim shrines!', x + w / 2, GY + 396, 11.5, '#7c2d12', '800', 'center');
   const sel = b.selectedId ? byId(b.selectedId) : null;
   const hoverUnit = G.hover ? unitAt(G.hover.x, G.hover.y) : null;
   if (b.phase === 'deploy') {
@@ -1194,7 +1255,7 @@ function drawRightPanel(t) {
     portrait(ctx, att, x + 14, GY + 36, 92, 92);
     portrait(ctx, def, x + w - 106, GY + 36, 92, 92);
     text(ctx, 'VS', x + w / 2, GY + 82, 26, '#dc2626', '800', 'center');
-    const triTxt = c.tri > 0 ? '▲ triangle advantage!' : c.tri < 0 ? '▼ triangle disadvantage' : '◆ triangle neutral';
+    const triTxt = c.tri > 0 ? '▲ triangle!' : c.tri < 0 ? '▼ triangle!' : '◆ triangle';
     text(ctx, `${att.name} Lv${att.level}`, x + 60, GY + 140, 14.5, '#1d4ed8', '800', 'center');
     text(ctx, `${def.name} Lv${def.level}`, x + w - 60, GY + 140, 14.5, '#991b1b', '800', 'center');
     bar(ctx, x + 14, GY + 150, 92, 10, att.hp / att.maxhp, hpColor(att.hp / att.maxhp));
@@ -1215,19 +1276,20 @@ function drawRightPanel(t) {
     });
     const lethal = c.dmg * c.strikes >= def.hp;
     const notes = [triTxt];
-    if (c.bond) notes.push(`♥ ${c.bond.name} +10 Hit/Crit`);
+    if (c.bond) notes.push(`♥ ${c.bond.name} +10`);
     else if (c.allies) notes.push(`♥ ${c.allies} adjacent ${c.allies === 1 ? 'ally' : 'allies'} +${Math.min(15, c.allies * 5)} Hit`);
     if (c.highGround) notes.push('⛰ High ground +1 dmg / +10 hit');
     if (c.status) notes.push(`${STATUS[c.status.type].icon} May inflict ${STATUS[c.status.type].name} (${c.status.chance}%)`);
     if (def.boss && !def.enraged && def.hp - c.dmg * c.strikes <= def.maxhp / 2 && !lethal) notes.push('♛ Warning: this enrages the boss!');
-    text(ctx, lethal ? '☠ LETHAL — this defeats the foe!' : notes[0], x + w / 2, GY + 274, 13,
+    const noteLine = (lethal ? ['☠ LETHAL!', ...notes.slice(0, 2)] : notes).join(' · ');
+    text(ctx, noteLine, x + w / 2, GY + 272, 12.5,
       lethal ? '#b91c1c' : c.tri > 0 ? '#15803d' : c.tri < 0 ? '#b91c1c' : '#78716c', '800', 'center');
-    text(ctx, notes.slice(lethal ? 0 : 1).join(' · ') || `${att.weapon.name} vs ${def.weapon.name}`,
-      x + w / 2, GY + 288, 10.5, '#7c3aed', '800', 'center');
-    const chainTxt = c.chain ? `🔥 Chain ×${c.chain} +${c.chain * 2} Hit/+${c.chain} Crit` : '🔥 Chain ×0 — land hits to build it';
-    const threatTxt = b.forecast.threat ? `⚠ ${b.forecast.threat} foe${b.forecast.threat === 1 ? '' : 's'} can strike ${att.name} next phase` : `🛡 No foe can reach ${att.name} next phase`;
-    text(ctx, `${chainTxt} · ${c.weather.icon} ${c.weather.name}`, x + w / 2, GY + 300, 10.5, '#c2410c', '800', 'center');
-    text(ctx, threatTxt, x + w / 2, GY + 312, 10, '#991b1b', '800', 'center');
+    const chainTxt = c.chain ? `🔥Chain ×${c.chain} +${c.chain * 2}/+${c.chain}` : '🔥Chain ×0';
+    const shrineTxt = c.blessing ? ` · ⛩Blessing ×${c.blessing}` : '';
+    text(ctx, `${chainTxt}${shrineTxt} · ${c.weather.icon} ${c.weather.name}`,
+      x + w / 2, GY + 290, 12, '#c2410c', '800', 'center');
+    const threatTxt = b.forecast.threat ? `⚠ ${b.forecast.threat} foes can strike ${att.name} next phase` : `🛡 No foe can reach ${att.name} next phase`;
+    text(ctx, threatTxt, x + w / 2, GY + 307, 12, '#991b1b', '800', 'center');
     button(x + 14, GY + 320, 118, 32, '⚔ Attack!', () => doAttack(b.forecast.art), { color: ['#f87171', '#dc2626'], fg: '#fff' });
     button(x + w - 132, GY + 320, 118, 32, '↩ Cancel', () => { b.forecast = null; b.mode = b.movedFrom ? 'menu' : 'move'; sfx.cancel(); });
   } else if (sel || hoverUnit) {
@@ -1266,6 +1328,7 @@ function drawRightPanel(t) {
       '♥ Adjacent allies +Hit/Avoid; bonded pairs even more.',
       '☠♨ Poison & burn tick each phase — Mira cures them.',
       '🔥 Chain hits for +Hit/Crit; weather shifts every turn.',
+      '⛩ Claim War Shrines: all heroes +1 DMG/+5 Hit each.',
       '⌨ Arrows+Enter · Tab next hero · E end turn · D danger.',
     ];
     lines.forEach((s, i) => wrap(s, x + 14, GY + 128 + i * 25, w - 28, 12, '#57534e', 15));
@@ -1286,6 +1349,12 @@ function drawMinimap(x, y, w, h) {
     ctx.fillStyle = 'rgba(220,38,38,0.85)';
     ctx.fillRect(ox + tile.x * cw, oy + tile.y * chh, cw - 0.6, chh - 0.6);
   }
+  for (const s of b.shrines) {
+    ctx.fillStyle = s.claimed ? '#2563eb' : '#f59e0b';
+    ctx.save(); ctx.translate(ox + (s.x + 0.5) * cw, oy + (s.y + 0.5) * chh); ctx.rotate(Math.PI / 4);
+    ctx.fillRect(-3.4, -3.4, 6.8, 6.8); ctx.strokeStyle = '#fff7ed'; ctx.lineWidth = 1.1; ctx.strokeRect(-3.4, -3.4, 6.8, 6.8);
+    ctx.restore();
+  }
   const objTile = objectiveTile();
   if (objTile) text(ctx, '★', ox + (objTile.x + 0.5) * cw, oy + (objTile.y + 0.5) * chh, 13, '#d97706', '800', 'center', 'Arial');
   for (const u of b.units.filter((z) => z.hp > 0)) {
@@ -1293,7 +1362,12 @@ function drawMinimap(x, y, w, h) {
     ctx.beginPath(); ctx.arc(ox + (u.x + 0.5) * cw, oy + (u.y + 0.5) * chh, u.boss ? 4.4 : 3.2, 0, 7); ctx.fill();
     ctx.strokeStyle = '#fff'; ctx.lineWidth = 1; ctx.stroke();
   }
-  const terr = G.hover ? terrainAt(G.hover.x, G.hover.y) : terrainAt(b.cursor.x, b.cursor.y);
+  const hov = G.hover || b.cursor;
+  const hovShrine = b.shrines.find((s) => s.x === hov.x && s.y === hov.y);
+  const terr = hovShrine
+    ? { name: hovShrine.claimed ? '⛩ Shrine ✓' : '⛩ War Shrine',
+        desc: hovShrine.claimed ? `Claimed. Blessing ×${b.shrineBlessing}: heroes +${b.shrineBlessing} DMG/+${b.shrineBlessing * 5} Hit.` : 'Stand here + Claim: all heroes +1 DMG/+5 Hit.' }
+    : terrainAt(hov.x, hov.y);
   const tx = x + w - 74;
   text(ctx, terr.name, tx, y + 30, 13, '#451a03', '800');
   wrap(terr.desc, tx, y + 48, 68, 10, '#57534e', 13);
@@ -1319,6 +1393,10 @@ function menuActions(sel) {
     acts.push({ label: `✦ Art: ${sel.art.name} ${sel.gauge >= 100 ? 'READY' : Math.floor(sel.gauge) + '%'}`, disabled: !allies.length || sel.gauge < 100,
       color: ['#c4b5fd', '#7c3aed'], fg: '#fff',
       fn: () => { b.mode = 'target'; b.healPending = true; b.artPending = true; } });
+  }
+  if (b.shrines.some((s) => s.x === sel.x && s.y === sel.y && !s.claimed)) {
+    acts.push({ label: '⛩ Claim shrine — bless all heroes!', color: ['#fde68a', '#d97706'], fg: '#451a03',
+      fn: () => claimShrine(sel) });
   }
   for (const itemId of [...new Set(sel.items)].slice(0, 2)) {
     acts.push({ label: `🎒 ${ITEMS[itemId].name} — ${ITEMS[itemId].desc}`, fn: () => useItem(sel, itemId) });
@@ -1398,7 +1476,7 @@ function drawCampaign(t) {
   // title banner
   panel(ctx, 310, 18, 660, 104, 'rgba(69,26,3,0.94)', '#fbbf24');
   text(ctx, '⚑ BANNERFALL TACTICS ⚑', W / 2, 58, 44, '#fde68a', '800', 'center');
-  text(ctx, 'Raise the banner of Dawnmere · 3 chapters · 7 heroes · bonds · status · boss novas', W / 2, 96, 15, '#fff7ed', '600', 'center');
+  text(ctx, 'Raise the banner of Dawnmere · 3 chapters · 7 heroes · bonds · shrines · boss novas', W / 2, 96, 15, '#fff7ed', '600', 'center');
   text(ctx, `💰 ${fmt(G.gold)} gold`, 30, 44, 19, '#451a03', '800');
   text(ctx, `🏆 ${G.achievements.size}/${ACHIEVEMENTS.length} achievements`, 30, 72, 15, '#451a03', '700');
   button(1060, 26, 190, 42, '🎒 War Camp: Shop · Forge', () => { G.screen = 'prep'; }, { size: 13 });
@@ -1679,11 +1757,12 @@ function drawHelp() {
     ['♛ Bosses', 'Bosses enrage at half HP (+Str/Spd). Malachar telegraphs a 3×3 Cinder Nova — red tiles detonate next enemy phase, so move out! Reinforcements arrive on schedule.'],
     ['🌲 Terrain', 'Forest +1Def/+20Avo · Hill high ground (+1 dmg/+10 hit attacking) · Fort heals 6 · Village & chest: stand there to claim · River/mountains impassable.'],
     ['🎒 War Camp', 'Shop, forge weapons +1 Mt (max +3; weapons break at 0 uses!), move items through the convoy, promote Lv 3+ heroes with a Master Seal.'],
+    ['⛩ Shrines', 'Two War Shrines per chapter (gold arch). Stand on one and Claim it: every hero gains +1 DMG / +5 Hit for the chapter (stacks ×2), claimant heals 12, +250 gold. A foe standing on a shrine blocks the claim.'],
     ['🔥 Chain & sky', 'Hero hits build the Banner Chain (×8): +2 Hit/+1 Crit per link, kills double, a miss breaks it. Weather cycles each turn with real effects (HUD shows now → next). Gold marker = objective; beat par for S-pace.'],
     ['⌨ Keys', 'Arrows/WASD cursor · Enter confirm/Begin · Tab next hero · E end turn · D danger zone · H help · M mute · Esc cancel. Progress saves automatically.'],
   ];
   lines.forEach(([head, body], i) => {
-    const y = 134 + i * 43;
+    const y = 130 + i * 40;
     text(ctx, head, 276, y, 15.5, '#7c2d12', '800');
     wrap(body, 430, y, 560, 13.5, '#44403c', 18);
   });
@@ -1868,7 +1947,8 @@ function stageShot(name) {
     }
     heroState('seren').forge = 2;
     startChapter(2, { skipDeploy: true });
-    const b = B(); b.turn = 5; b.danger = true; G.banner = null;
+    const b = B(); b.turn = 5; b.danger = false; G.banner = null; // clean cover: no danger wash
+    b.shrines[0].claimed = true; b.shrineBlessing = 1; // west shrine claimed, east one still gold
     b.chain = 5; b.chainBest = 7; // Banner Chain mid-streak; turn 5 = ember squall
     const place = (id, x, y, hp) => { const u = byId(id); u.x = x; u.y = y; if (hp) u.hp = hp; return u; };
     place('seren', 8, 4); place('bram', 8, 5); place('cassian', 7, 3);
@@ -1891,6 +1971,7 @@ function stageShot(name) {
       '♥ Oathbound: Seren and Bram stand together (+10 Hit/Crit/Avoid).',
       '☠ Nyx’s Shadowstep poisons the Berserker. ♨ Bram is burning — Mira, cure him!',
       '🔥 Banner Chain ×5! Heroes +10 Hit / +5 Crit — a miss breaks it. 🔥 Ember squall: tomes +2 dmg.',
+      '⛩ Isolde claimed the west War Shrine — blessing ×1: all heroes +1 DMG / +5 Hit. One shrine remains!',
       '✦ Seren’s Dawnfall Strike is READY — forecast vs the poisoned Berserker! 🎯 Seize the throne (gold marker).',
     ];
     const seren = byId('seren');
@@ -1944,7 +2025,7 @@ requestAnimationFrame(frame);
 window.__game = G;
 window.__bannerfall = {
   startChapter, beginBattle, selectUnit, tileClick, endTurn, byId, forecast, reachable,
-  activeBond, telegraphNova, applyStatus, openChest, menuActions, weatherNow, objectiveTile, threatCount,
+  activeBond, telegraphNova, applyStatus, openChest, claimShrine, menuActions, weatherNow, objectiveTile, threatCount,
   tileCenter: (x, y) => ({ x: GX + x * TILE + TILE / 2, y: GY + y * TILE + TILE / 2 }),
   forceVictory: () => victory('Rout complete — every enemy defeated!'),
 };
